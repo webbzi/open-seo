@@ -1,9 +1,5 @@
 /* eslint-disable max-lines -- the one DataForSEO metering seam: every paid entry, and its hosted and self-hosted branches side by side */
-import { waitUntil } from "cloudflare:workers";
-import {
-  type CreditFeature,
-  mapDataforseoPathToCreditFeature,
-} from "@/shared/billing-credit-features";
+import type { CreditFeature } from "@/shared/billing-credit-features";
 import { creditsForProviderUsd } from "@/shared/billing";
 import {
   getOrCreateOrganizationCustomer,
@@ -20,6 +16,7 @@ import {
   DataforseoChargedTaskError,
   type DataforseoApiCallCost,
   type DataforseoApiResponse,
+  invalidFieldName,
 } from "@/server/lib/dataforseo/envelope";
 import { dataforseoPricing } from "@/server/lib/dataforseo/pricing";
 import { isProjectDataforseoRefusal } from "@/server/lib/dataforseo/projectBudgetRefusal";
@@ -54,8 +51,9 @@ import {
 import {
   fetchLiveSerp,
   fetchLocalSerp,
-  fetchRankCheckSerp,
   postLocalSerpTasks,
+  postSerpReadTasks,
+  type SerpReadsQuery,
   postRankCheckTasks,
 } from "@/server/lib/dataforseo/serp";
 import { fetchLighthouseResult } from "@/server/lib/dataforseo/lighthouse";
@@ -70,10 +68,17 @@ import {
   fetchAiTrackingLiveAnswer,
   postAiTrackingTasks,
 } from "@/server/lib/dataforseo/ai-tracking";
+import {
+  postAiTrackingTasksOnHold,
+  settleAiTrackingHold,
+  type AiTrackingHold,
+} from "@/server/lib/dataforseo/ai-tracking-billing";
+import {
+  inDataforseoSlot,
+  settleAfterCalls,
+} from "@/server/lib/dataforseo/request-slots";
 import { isHostedServerAuthMode } from "@/server/lib/runtime-env";
 import { AppError } from "@/server/lib/errors";
-
-export { mapDataforseoPathToCreditFeature };
 
 /**
  * The customer every paid DataForSEO call is made for. Hosted mode bills the
@@ -90,24 +95,23 @@ export type ProjectBillingCustomer = BillingCustomerContext & {
 /**
  * Wraps a section fetcher with billing metering. Each entry on the client is
  * `meter(customer, "section.entry", fetchX, dataforseoPricing.section.x,
- * defaultFeature?)`, which returns a function with the fetcher's own input
- * type and resolves to its unwrapped `.data`.
+ * defaultFeature)`, which returns a function with the fetcher's own input type
+ * and resolves to its unwrapped `.data`.
  *
  * `operation` labels the call in the project ledger. `estimateRawUsd` is
  * required: it is the upper bound reserved before the call, so an entry cannot
  * be added without a price (see pricing.ts).
  *
- * `defaultFeature` is the fallback credit feature; a caller can override it per
- * call by passing `creditFeature` in the input (e.g. an MCP tool attributing
- * spend to its own feature). The extra field is ignored by the fetchers, which
- * read named fields rather than spreading the input.
+ * `defaultFeature` goes on the hold: Autumn keeps the hold and its settle as
+ * separate events, so a feature set only at settle reads as "Other". Callers
+ * can override it with `creditFeature` in the input (fetchers ignore it).
  */
 function meter<I, T>(
   customer: ProjectBillingCustomer,
   operation: string,
   fetcher: (input: I) => Promise<DataforseoApiResponse<T>>,
   estimateRawUsd: (input: I) => number,
-  defaultFeature?: CreditFeature,
+  defaultFeature: CreditFeature,
 ): (input: I & { creditFeature?: CreditFeature }) => Promise<T> {
   return (input) =>
     meterDataforseoCall(
@@ -166,30 +170,35 @@ export function createDataforseoClient(customer: ProjectBillingCustomer) {
         "backlinks.summary",
         fetchBacklinksSummary,
         dataforseoPricing.backlinks.summary,
+        "backlinks",
       ),
       rows: meter(
         customer,
         "backlinks.rows",
         fetchBacklinksRows,
         dataforseoPricing.backlinks.rows,
+        "backlinks",
       ),
       referringDomains: meter(
         customer,
         "backlinks.referringDomains",
         fetchReferringDomains,
         dataforseoPricing.backlinks.referringDomains,
+        "backlinks",
       ),
       domainPages: meter(
         customer,
         "backlinks.domainPages",
         fetchDomainPagesSummary,
         dataforseoPricing.backlinks.domainPages,
+        "backlinks",
       ),
       history: meter(
         customer,
         "backlinks.history",
         fetchBacklinksHistory,
         dataforseoPricing.backlinks.history,
+        "backlinks",
       ),
     },
     keywords: {
@@ -198,18 +207,21 @@ export function createDataforseoClient(customer: ProjectBillingCustomer) {
         "keywords.related",
         fetchRelatedKeywords,
         dataforseoPricing.keywords.related,
+        "keyword_research",
       ),
       suggestions: meter(
         customer,
         "keywords.suggestions",
         fetchKeywordSuggestions,
         dataforseoPricing.keywords.suggestions,
+        "keyword_research",
       ),
       ideas: meter(
         customer,
         "keywords.ideas",
         fetchKeywordIdeas,
         dataforseoPricing.keywords.ideas,
+        "keyword_research",
       ),
       // Google Ads endpoints for countries Labs doesn't support.
       adsIdeas: meter(
@@ -217,12 +229,14 @@ export function createDataforseoClient(customer: ProjectBillingCustomer) {
         "keywords.adsIdeas",
         fetchAdsKeywordIdeas,
         dataforseoPricing.keywords.adsIdeas,
+        "keyword_research",
       ),
       adsSearchVolume: meter(
         customer,
         "keywords.adsSearchVolume",
         fetchAdsSearchVolume,
         dataforseoPricing.keywords.adsSearchVolume,
+        "keyword_research",
       ),
     },
     domain: {
@@ -231,36 +245,44 @@ export function createDataforseoClient(customer: ProjectBillingCustomer) {
         "domain.rankOverview",
         fetchDomainRankOverview,
         dataforseoPricing.domain.rankOverview,
+        "domain_overview",
       ),
       rankedKeywords: meter(
         customer,
         "domain.rankedKeywords",
         fetchRankedKeywords,
         dataforseoPricing.domain.rankedKeywords,
+        "domain_overview",
       ),
       relevantPages: meter(
         customer,
         "domain.relevantPages",
         fetchRelevantPages,
         dataforseoPricing.domain.relevantPages,
+        "domain_overview",
       ),
     },
     serp: {
+      // Self-hosted website research's live searches (hosted bills them
+      // through the research task instead).
       live: meter(
         customer,
         "serp.live",
         fetchLiveSerp,
         dataforseoPricing.serp.live,
+        "keyword_research",
       ),
-      // A rank check batch shares one credit hold and one settle across its
-      // live calls (see meterDataforseoCalls). Resolves per call, in order.
-      rankCheckBatch: (inputs: Parameters<typeof fetchRankCheckSerp>[0][]) =>
+      // Posts each query's reads; one credit hold covers the batch, and each
+      // query is placed and refused as its own hold would be (see
+      // meterDataforseoCalls). DataForSEO bills task_post, collection is free.
+      // Resolves per query, in order.
+      readsTaskPostBatch: (inputs: SerpReadsQuery[]) =>
         meterDataforseoCalls(
           customer,
-          "serp.rankCheckBatch",
-          inputs.map((input) => () => fetchRankCheckSerp(input)),
-          inputs.map((input) => dataforseoPricing.serp.rankCheck(input)),
-          "rank_tracking",
+          "serp.readsTaskPostBatch",
+          inputs.map((input) => () => postSerpReadTasks(input)),
+          inputs.map((input) => dataforseoPricing.serp.readsTaskPost(input)),
+          "keyword_research",
         ),
       // Posts up to 100 queued rank check tasks; one metered charge covers the
       // whole batch (DataForSEO bills task_post at post time, collection is
@@ -315,6 +337,7 @@ export function createDataforseoClient(customer: ProjectBillingCustomer) {
         "labs.serpCompetitors",
         fetchSerpCompetitors,
         dataforseoPricing.labs.serpCompetitors,
+        "keyword_research",
       ),
     },
     lighthouse: {
@@ -323,6 +346,7 @@ export function createDataforseoClient(customer: ProjectBillingCustomer) {
         "lighthouse.live",
         fetchLighthouseResult,
         dataforseoPricing.lighthouse.live,
+        "site_audit",
       ),
     },
     aiSearch: {
@@ -331,40 +355,61 @@ export function createDataforseoClient(customer: ProjectBillingCustomer) {
         "aiSearch.mentionsSearch",
         fetchLlmMentionsSearch,
         dataforseoPricing.aiSearch.mentionsSearch,
+        "ai_citations",
       ),
       aggregatedMetrics: meter(
         customer,
         "aiSearch.aggregatedMetrics",
         fetchLlmAggregatedMetrics,
         dataforseoPricing.aiSearch.aggregatedMetrics,
+        "ai_citations",
       ),
       topPages: meter(
         customer,
         "aiSearch.topPages",
         fetchLlmTopPages,
         dataforseoPricing.aiSearch.topPages,
+        "ai_citations",
       ),
       crossAggregatedMetrics: meter(
         customer,
         "aiSearch.crossAggregatedMetrics",
         fetchLlmCrossAggregatedMetrics,
         dataforseoPricing.aiSearch.crossAggregatedMetrics,
+        "ai_citations",
       ),
       llmResponse: meter(
         customer,
         "aiSearch.llmResponse",
         fetchLlmResponse,
         dataforseoPricing.aiSearch.llmResponse,
-      ),
-      // Posts up to 100 tracked prompts for one engine; one metered charge
-      // covers the batch (DataForSEO bills task_post, collection is free).
-      trackingTaskPost: meter(
-        customer,
-        "aiSearch.trackingTaskPost",
-        postAiTrackingTasks,
-        dataforseoPricing.aiSearch.trackingTaskPost,
         "ai_prompt_responses",
       ),
+      // Posts up to 100 tracked prompts for one engine on an open credit
+      // hold. DataForSEO bills task_post, but the customer pays only for the
+      // answers that arrive: the caller settles the hold with
+      // settleTrackingHold once collection ends. Self-hosted, the project
+      // ledger records what DataForSEO billed at post time, with no hold.
+      trackingTaskPost: async (
+        input: Parameters<typeof postAiTrackingTasksOnHold>[1],
+      ) => {
+        if (await isHostedServerAuthMode()) {
+          return postAiTrackingTasksOnHold(customer, input);
+        }
+        const tasks = await meterDataforseoCall(
+          customer,
+          "aiSearch.trackingTaskPost",
+          () => postAiTrackingTasks(input),
+          dataforseoPricing.aiSearch.trackingTaskPost(input),
+          "ai_prompt_responses",
+        );
+        return { tasks, hold: null };
+      },
+      settleTrackingHold: (input: {
+        hold: AiTrackingHold;
+        /** One per task whose answer arrived. */
+        costs: number[];
+      }) => settleAiTrackingHold(customer, input),
       // A manual run's live answers share one credit hold and one settle (see
       // meterDataforseoCalls). Resolves per call, in order.
       trackingLiveBatch: (
@@ -387,8 +432,11 @@ export function createDataforseoClient(customer: ProjectBillingCustomer) {
  * provider USD (see meterProjectDataforseoCalls).
  *
  * Hosted order: reserve the estimate on the org's credits -> provider calls ->
- * settle the hold on their real cost. The hold is atomic in Autumn, so
- * concurrent calls cannot all pass on one stale balance reading.
+ * settle the hold on their real cost. The hold is atomic in Autumn, so concurrent
+ * calls cannot all pass on one stale balance reading. In a request the
+ * results return before the settle, which runs after the response
+ * (settleAfterCalls): the hold already covers the calls, and the settle never
+ * throws, so the customer needn't wait on Autumn.
  *
  * A batch of calls shares one hold and one settle per credit pool it draws
  * on, with each call placed and refused as its own hold would be (see
@@ -401,7 +449,7 @@ async function meterDataforseoCalls<T>(
   operation: string,
   executes: Array<() => Promise<DataforseoApiResponse<T>>>,
   estimatesUsd: number[],
-  creditFeature?: CreditFeature,
+  creditFeature: CreditFeature,
 ): Promise<PromiseSettledResult<T>[]> {
   if (executes.length === 0) return [];
   const isHostedMode = await isHostedServerAuthMode();
@@ -425,11 +473,9 @@ async function meterDataforseoCalls<T>(
     creditFeature,
   });
 
-  const work = (async () => {
-    const billed: Array<DataforseoApiCallCost | null> = executes.map(
-      () => null,
-    );
-    const settled = await Promise.allSettled(
+  const billed: Array<DataforseoApiCallCost | null> = executes.map(() => null);
+  return settleAfterCalls(
+    Promise.allSettled(
       executes.map(async (execute, index) => {
         if (refusedCalls.includes(index)) {
           throw new AppError("INSUFFICIENT_CREDITS");
@@ -447,39 +493,75 @@ async function meterDataforseoCalls<T>(
           // DataForSEO still billed us (costUsd > 0), charge that cost so the
           // spend stays metered and visible instead of silently eaten.
           if (error.isInvalidField && error.billing.costUsd <= 0) {
+            // Non-reportable, so this is the only record. The field name, not
+            // the message, which quotes the value that was sent.
+            console.warn("dataforseo.invalid-field", {
+              event: "dataforseo.invalid-field",
+              path: `/${error.billing.path.join("/")}`,
+              field: invalidFieldName(error.message),
+            });
             throw new AppError("VALIDATION_ERROR", error.message);
           }
           billed[index] = error.billing;
           throw error;
         }
       }),
-    );
-
-    for (const hold of holds) {
-      const costs = hold.callIndexes
-        .map((index) => billed[index])
-        .filter((cost) => cost !== null);
-      await settleUsageCredits({
-        customer,
-        hold,
-        creditFeature:
-          creditFeature ??
-          (costs.length > 0
-            ? mapDataforseoPathToCreditFeature(costs[0].path)
-            : undefined),
-        costs,
-      });
-    }
-    return settled;
-  })();
-
-  keepAliveWithRequest(work);
-  return await work;
+    ),
+    // Both holds of a split batch at once, so two finalizes that each retry
+    // after a timeout still fit the time a Worker gets after its response.
+    async () => {
+      await Promise.all(
+        holds.map((hold) =>
+          settleUsageCredits({
+            customer,
+            hold,
+            creditFeature,
+            costs: hold.callIndexes
+              .map((index) => billed[index])
+              .filter((cost) => cost !== null),
+          }),
+        ),
+      );
+    },
+  );
 }
 
 type SettleOutcome = Parameters<
   typeof ProjectDataforseoBudgetService.settle
 >[0]["outcomes"][number];
+
+// A known cost completes the row. settle rejects the whole batch for a cost
+// that is not a finite non-negative number, so an unreadable one is unknown.
+function chargedOutcome(
+  usageId: string,
+  billing: DataforseoApiCallCost,
+): SettleOutcome {
+  return Number.isFinite(billing.costUsd) && billing.costUsd >= 0
+    ? { usageId, kind: "charged", costUsd: billing.costUsd }
+    : { usageId, kind: "unknown" };
+}
+
+// In order: a charged task carries its own cost; a parsed body's top-level
+// cost is what DataForSEO charged for the request, even for a request-level
+// refusal (account cost limit, funds, rate limits) answered with HTTP 200.
+// Without either, a call is provably unbilled only if nothing left this
+// Worker or DataForSEO refused it with an HTTP 4xx. Transport failures,
+// timeouts, 5xx and unreadable answers may have been billed.
+function failedOutcome(
+  usageId: string,
+  error: unknown,
+  dispatch: DataforseoDispatch,
+): SettleOutcome {
+  if (error instanceof DataforseoChargedTaskError)
+    return chargedOutcome(usageId, error.billing);
+  if (dispatch.billing) return chargedOutcome(usageId, dispatch.billing);
+  const unbilled =
+    !dispatch.sent ||
+    (dispatch.status !== null &&
+      dispatch.status >= 400 &&
+      dispatch.status < 500);
+  return { usageId, kind: unbilled ? "released" : "unknown" };
+}
 
 /**
  * Self-hosted: one admission on the project's budget for the whole invocation,
@@ -493,7 +575,7 @@ async function meterProjectDataforseoCalls<T>(
   operation: string,
   executes: Array<() => Promise<DataforseoApiResponse<T>>>,
   estimatesUsd: number[],
-  creditFeature: CreditFeature | undefined,
+  creditFeature: CreditFeature,
 ): Promise<PromiseSettledResult<T>[]> {
   // The type requires a project, but Workflow payloads are deserialized:
   // missing attribution is a bug, never permission to spend unmetered.
@@ -512,7 +594,7 @@ async function meterProjectDataforseoCalls<T>(
     ({ usageIds } = await ProjectDataforseoBudgetService.admit({
       ...scope,
       actorUserId: customer.userId,
-      feature: creditFeature ?? null,
+      feature: creditFeature,
       operation,
       runId: customer.runId ?? null,
       estimatesUsd,
@@ -522,49 +604,9 @@ async function meterProjectDataforseoCalls<T>(
     return executes.map(() => ({ status: "rejected", reason: error }));
   }
 
-  // A known cost completes the row. settle rejects the whole batch for a cost
-  // that is not a finite non-negative number, so an unreadable one is unknown.
-  // A null admission feature is filled in from the billed path.
-  const chargedOutcome = (
-    usageId: string,
-    billing: DataforseoApiCallCost,
-  ): SettleOutcome =>
-    Number.isFinite(billing.costUsd) && billing.costUsd >= 0
-      ? {
-          usageId,
-          kind: "charged",
-          costUsd: billing.costUsd,
-          feature: creditFeature
-            ? undefined
-            : mapDataforseoPathToCreditFeature(billing.path),
-        }
-      : { usageId, kind: "unknown" };
-
-  // In order: a charged task carries its own cost; a parsed body's top-level
-  // cost is what DataForSEO charged for the request, even for a request-level
-  // refusal (account cost limit, funds, rate limits) answered with HTTP 200.
-  // Without either, a call is provably unbilled only if nothing left this
-  // Worker or DataForSEO refused it with an HTTP 4xx. Transport failures,
-  // timeouts, 5xx and unreadable answers may have been billed.
-  const failedOutcome = (
-    usageId: string,
-    error: unknown,
-    dispatch: DataforseoDispatch,
-  ): SettleOutcome => {
-    if (error instanceof DataforseoChargedTaskError)
-      return chargedOutcome(usageId, error.billing);
-    if (dispatch.billing) return chargedOutcome(usageId, dispatch.billing);
-    const unbilled =
-      !dispatch.sent ||
-      (dispatch.status !== null &&
-        dispatch.status >= 400 &&
-        dispatch.status < 500);
-    return { usageId, kind: unbilled ? "released" : "unknown" };
-  };
-
-  const work = (async () => {
-    const outcomes: SettleOutcome[] = [];
-    const settled = await Promise.allSettled(
+  const outcomes: SettleOutcome[] = [];
+  return settleAfterCalls(
+    Promise.allSettled(
       executes.map(async (execute, index) => {
         const usageId = usageIds[index];
         const dispatch: DataforseoDispatch = {
@@ -581,39 +623,21 @@ async function meterProjectDataforseoCalls<T>(
           throw error;
         }
       }),
-    );
-
+    ),
     // The calls already happened: a lost settlement leaves their rows
     // pending (counted at their estimate), it must not fail the caller.
-    try {
-      await ProjectDataforseoBudgetService.settle({ ...scope, outcomes });
-    } catch (error) {
-      console.error("dataforseo.project-settle-failed", {
-        ...scope,
-        usageIds,
-        error,
-      });
-    }
-    return settled;
-  })();
-
-  keepAliveWithRequest(work);
-  return await work;
-}
-
-/**
- * Registers the calls + settle with the request: workerd cancels pending I/O
- * once the client goes away, and a hold or admission that never settles would
- * let a disconnect-after-dispatch skip the deduction. The caller awaits `work`,
- * which handles its rejection; the background handle only keeps the chain
- * alive.
- */
-function keepAliveWithRequest(work: Promise<unknown>): void {
-  try {
-    waitUntil(work.catch(() => undefined));
-  } catch {
-    // No request context (Workflow step, tests): the caller's await runs it.
-  }
+    async () => {
+      try {
+        await ProjectDataforseoBudgetService.settle({ ...scope, outcomes });
+      } catch (error) {
+        console.error("dataforseo.project-settle-failed", {
+          ...scope,
+          usageIds,
+          error,
+        });
+      }
+    },
+  );
 }
 
 async function meterDataforseoCall<T>(
@@ -621,12 +645,15 @@ async function meterDataforseoCall<T>(
   operation: string,
   execute: () => Promise<DataforseoApiResponse<T>>,
   estimateUsd: number,
-  creditFeature?: CreditFeature,
+  creditFeature: CreditFeature,
 ): Promise<T> {
+  // Cap how many single calls run at once per request (request-slots.ts), so
+  // a settle always has a connection. Batches skip the cap: the live ones run
+  // only in Workflows, and the batch a request makes posts quick tasks.
   const [result] = await meterDataforseoCalls(
     customer,
     operation,
-    [execute],
+    [() => inDataforseoSlot(execute)],
     [estimateUsd],
     creditFeature,
   );

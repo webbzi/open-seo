@@ -42,45 +42,6 @@ export const readWorkersSubdomain = ({ required }: { required: boolean }) =>
     );
   });
 
-/**
- * Optional CUSTOM_DOMAIN (e.g. `openseo.example.com`): the hostname a
- * non-prod stage serves the app and its Access gate on instead of
- * workers.dev. Its zone must be in the deploying account. "" when unset.
- */
-export const readCustomDomain = (stage: string) =>
-  Effect.gen(function* () {
-    const domain = (yield* Config.string("CUSTOM_DOMAIN").pipe(
-      Config.withDefault(""),
-    ))
-      .trim()
-      .toLowerCase();
-    if (!domain) return domain;
-    if (stage === HOSTED_PROD_STAGE) {
-      return yield* Effect.die(
-        new Error(
-          "CUSTOM_DOMAIN is for self-host and preview stages; hosted-prod's domains are fixed in alchemy.run.ts.",
-        ),
-      );
-    }
-    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) {
-      return yield* Effect.die(
-        new Error(
-          `CUSTOM_DOMAIN must be a bare hostname like openseo.example.com (no https://, path, or wildcard); got "${domain}".`,
-        ),
-      );
-    }
-    return domain;
-  });
-
-/**
- * The app Worker's routes for a non-prod stage. With a custom domain,
- * workers.dev is switched off: the Access application covers only the custom
- * hostname, so a live workers.dev URL would serve static assets and
- * /api/health ungated.
- */
-export const customDomainRoutes = (customDomain: string) =>
-  customDomain ? { domain: [customDomain], url: false } : {};
-
 /** Reads ACCESS_ALLOWED_EMAILS; dies with `remedy` when none are set. */
 export const requireAllowedEmails = (remedy: string) =>
   Effect.gen(function* () {
@@ -103,7 +64,11 @@ export const emailAccessGate = (options: {
   policyName: string;
   applicationName: string;
   domain: string;
+  /** A second hostname (a self-host's CUSTOM_DOMAIN) the same app protects. */
+  extraDomain?: string;
   emails: string[];
+  /** Turn on Access Managed OAuth so MCP clients can sign in. */
+  managedOAuth?: boolean;
 }) =>
   Effect.gen(function* () {
     const allow = yield* Cloudflare.Access.Policy(options.policyId, {
@@ -115,6 +80,27 @@ export const emailAccessGate = (options: {
       type: "self_hosted",
       name: options.applicationName,
       domain: options.domain,
+      // One application (one `aud`) covers both hostnames. `domain` stays the
+      // workers.dev hostname so an existing application updates in place.
+      destinations: options.extraDomain
+        ? [
+            { type: "public", uri: options.domain },
+            { type: "public", uri: options.extraDomain },
+          ]
+        : undefined,
       policies: [allow.policyId],
+      // Lets CLI and desktop MCP clients register localhost callbacks.
+      // Unset fields (HTTPS redirect URIs, token lifetimes) keep whatever is
+      // set in the dashboard.
+      oauthConfiguration: options.managedOAuth
+        ? {
+            enabled: true,
+            dynamicClientRegistration: {
+              enabled: true,
+              allowAnyOnLocalhost: true,
+              allowAnyOnLoopback: true,
+            },
+          }
+        : undefined,
     });
   });

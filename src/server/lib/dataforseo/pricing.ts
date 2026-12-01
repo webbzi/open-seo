@@ -31,10 +31,11 @@ import {
   clampSerpDepth,
   fetchLiveSerp,
   fetchLocalSerp,
-  fetchRankCheckSerp,
   postLocalSerpTasks,
   postRankCheckTasks,
+  postSerpReadTasks,
   SERP_ANALYSIS_DEPTH,
+  SERP_READS_PER_QUERY,
 } from "@/server/lib/dataforseo/serp";
 import { fetchLighthouseResult } from "@/server/lib/dataforseo/lighthouse";
 import {
@@ -56,6 +57,7 @@ import {
   AI_RECORD_COST_USD,
 } from "@/shared/ai-visibility";
 import {
+  costPerRankCheckRead,
   costPerSerpAtDepth,
   serpKeywordCostMultiplier,
 } from "@/shared/rank-tracking";
@@ -107,6 +109,11 @@ const REVIEWS_PRIORITY_PER_10_USD = 0.0015;
 const EXTENDED_REVIEWS_PRIORITY_PER_20_USD = 0.01;
 const UPDATES_PRIORITY_TASK_USD = 0.003;
 const UPDATES_PRIORITY_PER_10_USD = 0.0015;
+
+// SERP Google Organic, live mode: the first page, then 75% of that for each
+// further page (dataforseo.com/pricing/serp/google-organic).
+const LIVE_SERP_PAGE_USD = 0.002;
+const LIVE_SERP_EXTRA_PAGE_USD = 0.0015;
 
 // OnPage Lighthouse, live (dataforseo.com/pricing/on-page/lighthouse-api);
 // fixtures show $0.00425 billed.
@@ -172,9 +179,9 @@ function backlinksUsd(rows: number) {
 }
 
 /** SERP endpoints bill per page of 10; a partial page is a full page. */
-function serpUsd(depth: number, method: "live" | "queued", keyword: string) {
+function serpUsd(depth: number, keyword: string) {
   return (
-    costPerSerpAtDepth(Math.ceil(depth / 10) * 10, method) *
+    costPerSerpAtDepth(Math.ceil(depth / 10) * 10) *
     serpKeywordCostMultiplier(keyword)
   );
 }
@@ -252,20 +259,36 @@ export const dataforseoPricing = {
     relevantPages: priced(fetchRelevantPages, (input) => labsUsd(input.limit)),
   },
   serp: {
-    live: priced(fetchLiveSerp, (input) =>
-      serpUsd(
-        clampSerpDepth(input.depth ?? SERP_ANALYSIS_DEPTH),
-        "live",
-        input.keyword,
-      ),
-    ),
-    rankCheck: priced(fetchRankCheckSerp, (input) =>
-      serpUsd(clampSerpDepth(input.depth), "live", input.keyword),
+    // Website research's live searches, metered only self-hosted.
+    live: priced(fetchLiveSerp, (input) => {
+      const pages = Math.ceil(
+        clampSerpDepth(input.depth ?? SERP_ANALYSIS_DEPTH) / 10,
+      );
+      return (
+        (LIVE_SERP_PAGE_USD + (pages - 1) * LIVE_SERP_EXTRA_PAGE_USD) *
+        serpKeywordCostMultiplier(input.keyword)
+      );
+    }),
+    // High priority (priority 2) doubles the standard-queue rate; finalUrls
+    // reads go on the standard queue.
+    readsTaskPost: priced(
+      postSerpReadTasks,
+      (input) =>
+        SERP_READS_PER_QUERY *
+        (input.finalUrls ? 1 : 2) *
+        serpUsd(
+          clampSerpDepth(input.depth ?? SERP_ANALYSIS_DEPTH),
+          input.keyword,
+        ),
     ),
     rankCheckTaskPost: priced(postRankCheckTasks, (input) =>
       input.tasks.reduce(
         (sum, task) =>
-          sum + serpUsd(clampSerpDepth(input.depth), "queued", task.keyword),
+          sum +
+          costPerRankCheckRead(
+            Math.ceil(clampSerpDepth(input.depth) / 10) * 10,
+          ) *
+            serpKeywordCostMultiplier(task.keyword),
         0,
       ),
     ),

@@ -8,10 +8,12 @@ import {
   collectAiLiveBatch,
   collectAiModelBatch,
   collectAiRound,
-  finalizeAiRun,
+  collectLateAiAnswers,
+  failRefusedAnswers,
   postAiBatch,
   prepareAiRun,
 } from "./aiVisibilityCollection";
+import { finalizeAiRun } from "./aiVisibilityRunOutcome";
 import { configuration, customer } from "./aiVisibilityTestFixtures";
 
 const { testDb, dataforseo } = await vi.hoisted(async () => {
@@ -55,6 +57,7 @@ const market = { locationCode: 2840, languageCode: "en" };
 const pendingTask = {
   tag: "answer-0",
   taskId: "task",
+  costUsd: 0.002,
   engine: "chatgpt",
   prompt: "Which SEO tools?",
   attempts: 1,
@@ -158,11 +161,12 @@ describe("AI answer collection", () => {
   });
 
   it("fails the answers DataForSEO did not accept and collects the rest", async () => {
-    dataforseo.trackingTaskPost.mockResolvedValue([
-      { tag: "answer-0", taskId: "task" },
-    ]);
+    dataforseo.trackingTaskPost.mockResolvedValue({
+      tasks: [{ tag: "answer-0", taskId: "task", costUsd: 0.002 }],
+      hold: null,
+    });
 
-    const pending = await postAiBatch(runId, customer, market, {
+    const { pending } = await postAiBatch(runId, customer, market, {
       engine: "chatgpt",
       tasks: [
         { tag: "answer-0", prompt: "Which SEO tools?" },
@@ -177,11 +181,12 @@ describe("AI answer collection", () => {
   });
 
   it("counts the attempt of an answer posted again, so its retries stop at 3", async () => {
-    dataforseo.trackingTaskPost.mockResolvedValue([
-      { tag: "answer-0", taskId: "task" },
-    ]);
+    dataforseo.trackingTaskPost.mockResolvedValue({
+      tasks: [{ tag: "answer-0", taskId: "task", costUsd: 0.002 }],
+      hold: null,
+    });
 
-    const pending = await postAiBatch(runId, customer, market, {
+    const { pending } = await postAiBatch(runId, customer, market, {
       engine: "chatgpt",
       tasks: [{ tag: "answer-0", prompt: "Which SEO tools?", attempts: 2 }],
     });
@@ -415,19 +420,22 @@ describe("AI answer collection", () => {
     });
   });
 
-  it("fails answers that never arrived and finishes the run as partial", async () => {
+  it("fills in an answer that arrives after the run finished, and clears the notice", async () => {
     dataforseo.fetchTaskResult.mockResolvedValue(liveAnswer.value);
     await collectAiRound(runId, [pendingTask], true);
+    await finalizeAiRun(runId);
 
-    await finalizeAiRun(runId, null);
+    const late = { ...pendingTask, tag: "answer-1" };
+    expect(await collectLateAiAnswers(runId, [late])).toEqual([]);
 
-    expect(await repo.getRunInternal(runId)).toMatchObject({
-      status: "partial",
-    });
     expect(await repo.getObservation("answer-1")).toMatchObject({
-      status: "failed",
-      error: "No answer arrived within the collection window.",
+      status: "completed",
+      error: null,
     });
+    expect(await repo.getRunInternal(runId)).toMatchObject({
+      status: "completed",
+    });
+    expect((await repo.getTracker("project"))?.lastSkipReason).toBeNull();
   });
 
   it("keeps the project refusal that stopped a run partway as the tracker's notice", async () => {
@@ -442,24 +450,15 @@ describe("AI answer collection", () => {
     await expect(
       collectAiModelBatch(runId, customer, market, { engine: "claude", tasks }),
     ).rejects.toMatchObject({ code: "PROJECT_BUDGET_EXCEEDED" });
-    await finalizeAiRun(runId, "PROJECT_BUDGET_EXCEEDED");
+    // The workflow fails the refused answers, then finalizes.
+    await failRefusedAnswers(runId, "PROJECT_BUDGET_EXCEEDED", ["answer-1"]);
+    await finalizeAiRun(runId);
 
     expect(await repo.getRunInternal(runId)).toMatchObject({
       status: "partial",
     });
     expect((await repo.getTracker("project"))?.lastSkipReason).toBe(
       "PROJECT_BUDGET_EXCEEDED",
-    );
-  });
-
-  it("tells the tracker the check could not collect answers when none arrived", async () => {
-    await finalizeAiRun(runId, null);
-
-    expect(await repo.getRunInternal(runId)).toMatchObject({
-      status: "failed",
-    });
-    expect((await repo.getTracker("project"))?.lastSkipReason).toBe(
-      "The last check could not collect answers.",
     );
   });
 });
