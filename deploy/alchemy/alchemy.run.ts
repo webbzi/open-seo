@@ -613,6 +613,10 @@ export default Alchemy.Stack(
       domain: prod
         ? ["app.openseo.so", "www.app.openseo.so"]
         : customDomain || undefined,
+      // This fork: a custom domain replaces the workers.dev URL instead of
+      // sitting beside it. The Access application keeps both hostnames, so
+      // its Managed OAuth settings don't change.
+      url: prod || !customDomain,
       // Prebuilt worker from `vite build` (@cloudflare/vite-plugin). The entry
       // exports the DO + WorkflowEntrypoint classes (re-exported by
       // src/server.ts), which `bundle: false` requires. Sibling chunks under
