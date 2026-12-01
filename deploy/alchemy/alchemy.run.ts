@@ -283,8 +283,11 @@ const resolveSelfHostAccess = (
         applicationId: "SelfHostAccess",
         policyName: `open-seo ${stage} self-host users`,
         applicationName: `open-seo ${stage}`,
-        domain: `${workerName(stage)}.${subdomain}`,
-        extraDomain: customDomain || undefined,
+        // This fork: a custom domain switches workers.dev off (see the app
+        // Worker's `url`), so the application covers the custom domain alone.
+        // Access returns a sign-in through the application's own hostname,
+        // which must be one that answers.
+        domain: customDomain || `${workerName(stage)}.${subdomain}`,
         emails: allowedEmails,
         managedOAuth: true,
       });
@@ -614,8 +617,7 @@ export default Alchemy.Stack(
         ? ["app.openseo.so", "www.app.openseo.so"]
         : customDomain || undefined,
       // This fork: a custom domain replaces the workers.dev URL instead of
-      // sitting beside it. The Access application keeps both hostnames, so
-      // its Managed OAuth settings don't change.
+      // sitting beside it, and the Access application follows it.
       url: prod || !customDomain,
       // Prebuilt worker from `vite build` (@cloudflare/vite-plugin). The entry
       // exports the DO + WorkflowEntrypoint classes (re-exported by
