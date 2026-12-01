@@ -42,10 +42,11 @@ in the env files.
   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the environment
   (repo secrets), and resolve the state-store token from the Secrets Store on
   every run. The token needs write access to Workers Scripts, KV, D1, R2, and
-  Workflows, plus **Secrets Store read** and **Account Settings read** (both
+  Workflows, plus **Secrets Store Edit** and **Account Settings read** (both
   used by alchemy's state-store login, which fetches its token through a
-  temporary edge-preview worker). CI never touches Access — the gate is
-  one-time local setup.
+  temporary edge-preview worker; Cloudflare requires Edit to bind a secret,
+  and Read fails with "Secrets store binding authorization failed"). CI never
+  touches Access — the gate is one-time local setup.
 
 ## Cloudflare Access configuration
 
@@ -80,7 +81,7 @@ requested application stage and cannot touch the Access stack.
 ## Local preview
 
 ```sh
-pnpm alchemy login deploy/alchemy/alchemy.run.ts # once — see Credentials above
+pnpm alchemy login deploy/alchemy/alchemy.run.ts  # once — see Credentials above
 cp deploy/.env.preview.example .env.preview
 pnpm preview:access   # once — the shared Access gate (safe to re-run)
 pnpm deploy:preview --stage manual-preview --yes
