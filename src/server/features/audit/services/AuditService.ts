@@ -220,6 +220,7 @@ async function getHistory(projectId: string) {
   return auditList.map((audit) => {
     const parsedConfig = parseAuditConfig(audit.config);
     const ranLighthouse = parsedConfig?.lighthouseStrategy !== "none";
+    const renderedJavaScript = parsedConfig?.renderJavaScript === true;
 
     return {
       id: audit.id,
@@ -228,6 +229,7 @@ async function getHistory(projectId: string) {
       pagesCrawled: audit.pagesCrawled,
       pagesTotal: audit.pagesTotal,
       ranLighthouse,
+      renderedJavaScript,
       startedAt: audit.startedAt,
       completedAt: audit.completedAt,
     };

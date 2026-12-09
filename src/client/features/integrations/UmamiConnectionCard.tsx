@@ -5,15 +5,10 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { BarChart3 } from "lucide-react";
+import { ArrowClockwiseIcon, ChartBarIcon } from "@phosphor-icons/react";
 import { toast } from "sonner";
-import { CardShell } from "@/client/components/CardShell";
-import { ConfirmDialog } from "@/client/components/ConfirmDialog";
-import { PermissionHint } from "@/client/components/PermissionHint";
-import { QueryError } from "@/client/components/QueryState";
+import { Btn, ConfirmAction, Panel } from "@/client/components/optic";
 import { SafeExternalLink } from "@/client/components/SafeExternalLink";
-import { Badge } from "@/client/components/ui/badge";
-import { Button } from "@/client/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -21,7 +16,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/client/components/ui/select";
-import { Skeleton } from "@/client/components/ui/skeleton";
 import { getStandardErrorMessage } from "@/client/lib/error-messages";
 import {
   disconnectUmami,
@@ -32,9 +26,6 @@ import {
 
 const UMAMI_SETUP_DOCS_URL =
   "https://github.com/every-app/open-seo/blob/main/docs/SELF_HOSTING_UMAMI.md";
-
-const docsLinkClassName =
-  "inline-flex items-center gap-1 font-medium underline underline-offset-2";
 
 type UmamiConnection = Awaited<ReturnType<typeof getUmamiConnection>>;
 type UmamiWebsite = Awaited<
@@ -121,134 +112,138 @@ export function UmamiConnectionCard({ projectId }: { projectId: string }) {
     onSettled: () => setConfirmingDisconnect(false),
   });
   const mutationError = connectMutation.error ?? disconnectMutation.error;
+  const titleId = React.useId();
 
   return (
-    <CardShell
-      title="Umami"
-      icon={<BarChart3 className="size-5" />}
-      action={
-        connection ? (
-          <Badge variant={connected ? "success" : "outline"}>
-            <span className="size-1.5 rounded-full bg-current" />
+    <Panel className="o-ws-gcard" labelledBy={titleId}>
+      <header className="o-ws-gcard-head">
+        <ChartBarIcon className="o-ws-gcard-logo" aria-hidden />
+        <h2 className="o-panel-title" id={titleId}>
+          Umami
+        </h2>
+        {connection ? (
+          <span
+            className="o-ws-status"
+            data-tone={connected ? "ok" : undefined}
+          >
             {connected
               ? "Connected"
               : configured
                 ? "Not connected"
                 : "Not configured"}
-          </Badge>
-        ) : undefined
-      }
-    >
-      {connectionQuery.isPending ? (
-        <div
-          role="status"
-          aria-label="Loading connection"
-          className="space-y-3"
-        >
-          <Skeleton className="h-4 w-2/3" />
-          <Skeleton className="h-9 w-24" />
-        </div>
-      ) : !connection ? (
-        <QueryError
-          error={connectionQuery.error}
-          fallback="Couldn't check this project's connection."
-          onRetry={() => void connectionQuery.refetch()}
-          isRetrying={connectionQuery.isFetching}
-        />
-      ) : !configured ? (
-        <p className="text-sm text-muted-foreground">
-          Umami isn&apos;t set up on this OpenSEO deployment.{" "}
-          <SafeExternalLink
-            url={UMAMI_SETUP_DOCS_URL}
-            label="Open setup guide"
-            className={docsLinkClassName}
-          />
-        </p>
-      ) : showPicker ? (
-        <UmamiWebsitePicker
-          key={connection.websiteId ?? "new"}
-          initialWebsiteId={connection.websiteId}
-          loading={websitesQuery.isPending}
-          error={websitesQuery.isError ? websitesQuery.error : null}
-          websites={websitesQuery.data?.websites ?? []}
-          onRetry={() => void websitesQuery.refetch()}
-          retrying={websitesQuery.isFetching}
-          saving={connectMutation.isPending}
-          saveLabel={connected ? "Save website" : "Connect"}
-          onSave={(websiteId) => connectMutation.mutate(websiteId)}
-          onCancel={
-            connected
-              ? () => {
-                  setPicking(false);
-                  connectMutation.reset();
-                }
-              : undefined
-          }
-        />
-      ) : connected ? (
-        <div className="space-y-4">
-          <div className="min-w-0">
-            <p className="break-words text-sm font-semibold">
-              {connection.websiteName}
-            </p>
-            {connection.websiteDomain ? (
-              <p className="mt-1 break-all text-sm text-muted-foreground">
-                {connection.websiteDomain}
-              </p>
-            ) : null}
-            <p className="mt-1 text-xs text-muted-foreground">
-              Time zone {connection.timeZone}
-            </p>
+          </span>
+        ) : null}
+      </header>
+      <div className="o-ws-gcard-body">
+        {connectionQuery.isPending ? (
+          <div
+            role="status"
+            aria-label="Loading connection"
+            className="o-ws-gcard-wait"
+          >
+            <span className="o-ghost" style={{ width: "62%" }} />
+            <span className="o-ghost" style={{ width: 120, height: 28 }} />
           </div>
-          {canManage ? (
-            <div className="flex flex-wrap items-center gap-1">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={disconnectMutation.isPending}
-                onClick={() => {
-                  connectMutation.reset();
-                  disconnectMutation.reset();
-                  setPicking(true);
-                }}
-              >
-                Change website
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={disconnectMutation.isPending}
-                onClick={() => {
-                  disconnectMutation.reset();
-                  setConfirmingDisconnect(true);
-                }}
-              >
-                Disconnect project
-              </Button>
+        ) : !connection ? (
+          <RetryNote
+            error={connectionQuery.error}
+            fallback="Couldn't check this project's connection."
+            onRetry={() => void connectionQuery.refetch()}
+            retrying={connectionQuery.isFetching}
+          />
+        ) : !configured ? (
+          <p className="o-ws-gcard-desc">
+            Umami isn&apos;t set up on this OpenSEO deployment.{" "}
+            <SafeExternalLink
+              url={UMAMI_SETUP_DOCS_URL}
+              label="Open setup guide"
+              className="o-ws-link"
+            />
+          </p>
+        ) : showPicker ? (
+          <UmamiWebsitePicker
+            key={connection.websiteId ?? "new"}
+            initialWebsiteId={connection.websiteId}
+            loading={websitesQuery.isPending}
+            error={websitesQuery.isError ? websitesQuery.error : null}
+            websites={websitesQuery.data?.websites ?? []}
+            onRetry={() => void websitesQuery.refetch()}
+            retrying={websitesQuery.isFetching}
+            saving={connectMutation.isPending}
+            saveLabel={connected ? "Save website" : "Connect"}
+            onSave={(websiteId) => connectMutation.mutate(websiteId)}
+            onCancel={
+              connected
+                ? () => {
+                    setPicking(false);
+                    connectMutation.reset();
+                  }
+                : undefined
+            }
+          />
+        ) : connected ? (
+          <>
+            <div className="o-ws-gcard-prop">
+              <p className="o-ws-gcard-prop-name">{connection.websiteName}</p>
+              <p className="o-ws-gcard-prop-meta">
+                {connection.websiteDomain ? (
+                  <span>{connection.websiteDomain}</span>
+                ) : null}
+                <span>Time zone {connection.timeZone}</span>
+              </p>
             </div>
-          ) : null}
-        </div>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          No Umami website is connected to this project.
-        </p>
-      )}
-      {mutationError ? (
-        <p role="alert" className="mt-3 text-sm text-destructive">
-          {getStandardErrorMessage(mutationError)}
-        </p>
-      ) : null}
-      {configured && !canManage ? (
-        <PermissionHint
-          action="change this project's connection"
-          className="mt-3"
-        />
-      ) : null}
+            {canManage ? (
+              <fieldset
+                disabled={disconnectMutation.isPending}
+                className="o-ws-gcard-actions"
+              >
+                <Btn
+                  variant="quiet"
+                  size="sm"
+                  className="o-ws-quiet-danger"
+                  onClick={() => {
+                    disconnectMutation.reset();
+                    setConfirmingDisconnect(true);
+                  }}
+                >
+                  Disconnect project
+                </Btn>
+                <Btn
+                  size="sm"
+                  onClick={() => {
+                    connectMutation.reset();
+                    disconnectMutation.reset();
+                    setPicking(true);
+                  }}
+                >
+                  Change website
+                </Btn>
+              </fieldset>
+            ) : null}
+          </>
+        ) : (
+          <p className="o-ws-gcard-desc">
+            No Umami website is connected to this project.
+          </p>
+        )}
+        {mutationError ? (
+          <div className="o-ws-note o-ws-note-bad" role="alert">
+            <span className="o-ws-note-text">
+              {getStandardErrorMessage(mutationError)}
+            </span>
+          </div>
+        ) : null}
+        {configured && !canManage ? (
+          <p className="o-ws-gcard-hint">
+            Ask an organization owner or admin to change this project&rsquo;s
+            connection.
+          </p>
+        ) : null}
+      </div>
       {confirmingDisconnect ? (
-        <ConfirmDialog
+        <ConfirmAction
           title="Disconnect Umami?"
           confirmLabel="Disconnect"
-          destructive
           pending={disconnectMutation.isPending}
           onConfirm={() => disconnectMutation.mutate()}
           onClose={() => setConfirmingDisconnect(false)}
@@ -256,9 +251,40 @@ export function UmamiConnectionCard({ projectId }: { projectId: string }) {
           This project stops reading analytics from{" "}
           {connection?.websiteName ?? "its Umami website"}. Nothing changes in
           Umami, and you can connect it again later.
-        </ConfirmDialog>
+        </ConfirmAction>
       ) : null}
-    </CardShell>
+    </Panel>
+  );
+}
+
+function RetryNote({
+  error,
+  fallback,
+  onRetry,
+  retrying,
+}: {
+  error: unknown;
+  fallback: string;
+  onRetry: () => void;
+  retrying: boolean;
+}) {
+  return (
+    <div className="o-ws-note o-ws-note-bad" role="alert">
+      <span className="o-ws-note-text">
+        {getStandardErrorMessage(error, fallback)}
+      </span>
+      <span className="o-ws-note-action">
+        <Btn
+          variant="quiet"
+          size="sm"
+          icon={<ArrowClockwiseIcon aria-hidden />}
+          pending={retrying}
+          onClick={onRetry}
+        >
+          Retry
+        </Btn>
+      </span>
+    </div>
   );
 }
 
@@ -295,47 +321,53 @@ function UmamiWebsitePicker({
 
   if (loading) {
     return (
-      <div role="status" aria-label="Loading websites" className="space-y-3">
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-9 w-24" />
+      <div
+        role="status"
+        aria-label="Loading websites"
+        className="o-ws-gcard-wait"
+      >
+        <span className="o-ghost" style={{ width: "100%" }} />
+        <span className="o-ghost" style={{ width: 96, height: 28 }} />
       </div>
     );
   }
   if (error) {
     return (
-      <QueryError
+      <RetryNote
         error={error}
         fallback="Couldn't load websites from Umami."
         onRetry={onRetry}
-        isRetrying={retrying}
+        retrying={retrying}
       />
     );
   }
 
   const cancelButton = onCancel ? (
-    <Button variant="ghost" size="sm" disabled={saving} onClick={onCancel}>
+    <Btn variant="quiet" size="sm" disabled={saving} onClick={onCancel}>
       Cancel
-    </Button>
+    </Btn>
   ) : null;
 
   if (items.length === 0) {
     return (
-      <div className="space-y-3">
-        <p className="text-sm text-muted-foreground">
+      <>
+        <p className="o-ws-gcard-desc">
           The Umami API key on this deployment can&apos;t see any websites.{" "}
           <SafeExternalLink
             url={UMAMI_SETUP_DOCS_URL}
             label="Open setup guide"
-            className={docsLinkClassName}
+            className="o-ws-link"
           />
         </p>
-        {cancelButton}
-      </div>
+        {cancelButton ? (
+          <div className="o-ws-gcard-actions">{cancelButton}</div>
+        ) : null}
+      </>
     );
   }
 
   return (
-    <fieldset disabled={saving} className="space-y-3">
+    <fieldset disabled={saving} className="o-ws-gcard-picker">
       <Select items={items} value={websiteId} onValueChange={setChoice}>
         <SelectTrigger className="w-full" aria-label="Umami website">
           <SelectValue placeholder="Choose a website" />
@@ -348,16 +380,17 @@ function UmamiWebsitePicker({
           ))}
         </SelectContent>
       </Select>
-      <div className="flex flex-wrap items-center gap-1">
-        <Button
+      <div className="o-ws-gcard-actions">
+        {cancelButton}
+        <Btn
+          variant="primary"
           size="sm"
           pending={saving}
           disabled={!websiteId}
           onClick={() => websiteId && onSave(websiteId)}
         >
           {saveLabel}
-        </Button>
-        {cancelButton}
+        </Btn>
       </div>
     </fieldset>
   );

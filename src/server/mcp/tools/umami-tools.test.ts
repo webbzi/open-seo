@@ -10,7 +10,7 @@ import { makeToolContext, textContent } from "./tool-test-support";
 const mocks = vi.hoisted(() => ({
   getOverview: vi.fn(),
   getBreakdown: vi.fn(),
-  getProjectForOrganization: vi.fn(),
+  getAccessibleProject: vi.fn(),
 }));
 
 vi.mock("cloudflare:workers", () => ({ env: {} }));
@@ -26,7 +26,7 @@ vi.mock(
 );
 vi.mock("@/server/features/projects/services/ProjectService", () => ({
   ProjectService: {
-    getProjectForOrganization: mocks.getProjectForOrganization,
+    getAccessibleProject: mocks.getAccessibleProject,
   },
 }));
 
@@ -101,7 +101,7 @@ const breakdown: UmamiBreakdown = {
 
 describe("Umami MCP tools", () => {
   beforeEach(() => {
-    mocks.getProjectForOrganization.mockResolvedValue({ id: "project_1" });
+    mocks.getAccessibleProject.mockResolvedValue({ id: "project_1" });
     mocks.getOverview.mockResolvedValue(overview);
     mocks.getBreakdown.mockResolvedValue(breakdown);
   });

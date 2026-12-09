@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireOrgPermission } from "@/server/auth/org-gate";
+import { ProjectService } from "@/server/features/projects/services/ProjectService";
 import {
   ProjectDataforseoBudgetService as budgets,
   usdLimit,
@@ -84,7 +85,15 @@ export const getOrganizationDataforseoSpending = createServerFn({
   .middleware(requireAuthenticatedContext)
   .handler(async ({ context }) => {
     await requireSelfHosted();
-    return budgets.getOrganizationSummary(context.organizationId);
+    const rows = await budgets.getOrganizationSummary(context.organizationId);
+    // The overview names every project; a member sees only their own.
+    if (!(await ProjectService.isLimitedToPickedProjects(context.role))) {
+      return rows;
+    }
+    const projectIds = new Set(
+      (await ProjectService.listProjects(context)).map((project) => project.id),
+    );
+    return rows.filter((row) => projectIds.has(row.projectId));
   });
 
 const DAY_MS = 24 * 60 * 60 * 1000;

@@ -1,4 +1,3 @@
-import { Badge } from "@/client/components/ui/badge";
 import { creditFeatureLabel } from "@/shared/billing-credit-features";
 import type { ApiUsageRow, ProjectApiSpending } from "./apiSpendingQueries";
 
@@ -43,20 +42,21 @@ type BudgetStatus = ProjectApiSpending["status"];
 
 const BUDGET_STATUS: Record<
   BudgetStatus,
-  { label: string; variant: "success" | "warning" | "destructive" }
+  { label: string; tone: "ok" | "warn" | "bad" }
 > = {
-  available: { label: "Available", variant: "success" },
-  monthly_limit_reached: {
-    label: "Monthly limit reached",
-    variant: "destructive",
-  },
-  total_limit_reached: { label: "Total limit reached", variant: "destructive" },
-  paused: { label: "Paused", variant: "warning" },
+  available: { label: "Available", tone: "ok" },
+  monthly_limit_reached: { label: "Monthly limit reached", tone: "bad" },
+  total_limit_reached: { label: "Total limit reached", tone: "bad" },
+  paused: { label: "Paused", tone: "warn" },
 };
 
 export function BudgetStatusBadge({ status }: { status: BudgetStatus }) {
-  const { label, variant } = BUDGET_STATUS[status];
-  return <Badge variant={variant}>{label}</Badge>;
+  const { label, tone } = BUDGET_STATUS[status];
+  return (
+    <span className="o-ws-status" data-tone={tone}>
+      {label}
+    </span>
+  );
 }
 
 export const USAGE_STATUS_LABELS: Record<ApiUsageRow["status"], string> = {

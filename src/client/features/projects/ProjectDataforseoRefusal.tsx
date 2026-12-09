@@ -41,7 +41,7 @@ export function ProjectDataforseoRefusal({
       <Link
         to="/p/$projectId/settings/api-spending"
         params={{ projectId }}
-        className="text-primary underline"
+        className="o-link"
       >
         Open API spending
       </Link>

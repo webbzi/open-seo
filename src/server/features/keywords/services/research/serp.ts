@@ -2,6 +2,7 @@ import { waitUntil } from "cloudflare:workers";
 import {
   SERP_ANALYSIS_DEPTH,
   type ProjectBillingCustomer,
+  type SerpLiveItem,
 } from "@/server/lib/dataforseo";
 import { AppError } from "@/server/lib/errors";
 import { buildCacheKey, getCached, setCached } from "@/server/lib/r2-cache";
@@ -9,7 +10,7 @@ import type { SerpResultItem } from "@/types/keywords";
 import { z } from "zod";
 import { normalizeKeyword } from "./helpers";
 import { assertLocalResearchLocation } from "./local-volume";
-import { readMergedSerps, type MergedSerpItem } from "./serpReads";
+import { readSerps } from "./serpReads";
 
 const SERP_CACHE_TTL_SECONDS = 12 * 60 * 60;
 
@@ -47,11 +48,11 @@ const serpCacheSchema = z.object({
   reason: z.enum(["no_organic_results"]).optional(),
 });
 
-function mapOrganicSerpItems(items: MergedSerpItem[]): SerpResultItem[] {
+function mapOrganicSerpItems(items: SerpLiveItem[]): SerpResultItem[] {
   return items
     .filter((item) => item.type === "organic")
     .map((item, index) => ({
-      // The merged order: the panel doesn't surface the separate reads.
+      // Organic rows arrive in page order.
       rank: index + 1,
       title: item.title ?? "",
       url: item.url ?? "",
@@ -102,7 +103,7 @@ async function getSerpLiveAnalysis(
     return cached.data;
   }
 
-  const [outcome] = await readMergedSerps(billingCustomer, [
+  const [outcome] = await readSerps(billingCustomer, [
     {
       query: {
         keyword,
@@ -124,7 +125,7 @@ async function getSerpLiveAnalysis(
   ]);
   if (outcome.status === "failed") throw outcome.error;
   if (outcome.status === "processing") {
-    // Retrying collects the same reads at no charge.
+    // Retrying collects the same search at no charge.
     throw new AppError(
       "UPSTREAM_UNAVAILABLE",
       "These search results are taking longer than usual.",

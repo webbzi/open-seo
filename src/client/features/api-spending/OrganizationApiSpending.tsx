@@ -1,24 +1,20 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Download } from "lucide-react";
+import { DownloadSimpleIcon, FolderDashedIcon } from "@phosphor-icons/react";
 import { useId, useState } from "react";
-import { EmptyState } from "@/client/components/EmptyState";
-import { SectionHeader } from "@/client/components/PageHeader";
-import { QueryState } from "@/client/components/QueryState";
-import { Badge } from "@/client/components/ui/badge";
-import { Button } from "@/client/components/ui/button";
-import { Input } from "@/client/components/ui/input";
-import { Label } from "@/client/components/ui/label";
-import { Switch } from "@/client/components/ui/switch";
 import {
-  Table,
-  TableBody,
-  TableCard,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/client/components/ui/table";
+  Btn,
+  DataGrid,
+  type GridColumn,
+  SectionMessage,
+  Switch,
+} from "@/client/components/optic";
+import {
+  GhostRows,
+  LoadError,
+  Row,
+  Section,
+} from "@/client/features/settings/optic/layout";
 import { useCanManageBilling } from "@/client/features/team/organizationQueries";
 import type { CsvValue } from "@/client/lib/csv";
 import { exportRows } from "@/client/lib/exportRows";
@@ -38,143 +34,141 @@ import {
 
 /** The organization's DataForSEO spending across every project (self-hosted only). */
 export function OrganizationApiSpending() {
-  const canManage = useCanManageBilling();
-
   return (
-    <div className="space-y-10">
+    <>
       <ProjectSpendingTable />
-      <section className="space-y-3">
-        <SectionHeader
-          title="Export usage"
-          hint="Every paid call in the date range (UTC days), for reviewing project costs against client agreements."
-        />
-        {canManage ? (
-          <UsageExport />
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            Only an organization owner can export usage.
-          </p>
-        )}
-      </section>
-    </div>
+      <UsageExport />
+    </>
   );
 }
+
+const SPENDING_COLUMNS: GridColumn<OrganizationApiSpendingRow>[] = [
+  {
+    id: "project",
+    header: "Project",
+    width: "minmax(160px, 1.4fr)",
+    cell: (row) =>
+      row.archived ? (
+        // Archived projects cannot be opened until restored from Projects.
+        <span className="o-tag">
+          <span className="o-ws-strong">{row.name}</span>
+          <span className="o-ws-tag">Archived</span>
+        </span>
+      ) : (
+        <Link
+          to="/p/$projectId/settings/api-spending"
+          params={{ projectId: row.projectId }}
+          className="o-link"
+        >
+          {row.name}
+        </Link>
+      ),
+  },
+  {
+    id: "month",
+    header: "This month",
+    width: "100px",
+    align: "end",
+    cell: (row) => formatUsd(row.monthRecordedUsd),
+  },
+  {
+    id: "monthlyLimit",
+    header: "Monthly limit",
+    width: "110px",
+    align: "end",
+    hideBelow: 900,
+    cell: (row) => formatLimit(row.monthlyLimitUsd, row.configured),
+  },
+  {
+    id: "total",
+    header: "Total",
+    width: "100px",
+    align: "end",
+    cell: (row) => formatUsd(row.totalRecordedUsd),
+  },
+  {
+    id: "totalLimit",
+    header: "Total limit",
+    width: "110px",
+    align: "end",
+    hideBelow: 900,
+    cell: (row) => formatLimit(row.totalLimitUsd, row.configured),
+  },
+  {
+    id: "inProgress",
+    header: "In progress",
+    width: "130px",
+    align: "end",
+    hideBelow: 720,
+    cell: (row) => (
+      <span>
+        {formatUsd(row.inFlightUsd)}
+        {roundUsd(row.estimatedUsd) > 0 ? (
+          <span className="o-ws-muted">
+            {" "}
+            + {formatUsd(row.estimatedUsd)} estimated
+          </span>
+        ) : null}
+      </span>
+    ),
+  },
+  {
+    id: "status",
+    header: "Status",
+    width: "150px",
+    cell: (row) => <BudgetStatusBadge status={row.status} />,
+  },
+];
 
 function ProjectSpendingTable() {
   const spendingQuery = useQuery(organizationApiSpendingQueryOptions());
   const [showArchived, setShowArchived] = useState(true);
   const switchId = useId();
+  const rows = spendingQuery.data;
+  const visible = showArchived ? rows : rows?.filter((row) => !row.archived);
 
   return (
-    <section className="space-y-3">
-      <SectionHeader
-        title="Spending by project"
-        hint="This month is the current UTC calendar month. In progress counts calls still running."
-        action={
-          <div className="flex items-center gap-2">
-            <Switch
-              id={switchId}
-              checked={showArchived}
-              onCheckedChange={setShowArchived}
-            />
-            <Label htmlFor={switchId} className="text-sm font-normal">
-              Show archived
-            </Label>
-          </div>
-        }
-      />
-      <QueryState
-        query={spendingQuery}
-        errorFallback="We couldn't load API spending."
-      >
-        {(rows) => {
-          const visible = showArchived
-            ? rows
-            : rows.filter((row) => !row.archived);
-          if (visible.length === 0) {
-            return (
-              <EmptyState
-                kind="filtered"
-                size="sm"
-                title="No active projects"
-                description="Turn on Show archived to see archived projects' spending."
-              />
-            );
-          }
-          return (
-            <TableCard>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Project</TableHead>
-                    <TableHead className="text-right">This month</TableHead>
-                    <TableHead className="text-right">Monthly limit</TableHead>
-                    <TableHead className="text-right">Total</TableHead>
-                    <TableHead className="text-right">Total limit</TableHead>
-                    <TableHead className="text-right">In progress</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visible.map((row) => (
-                    <ProjectSpendingRow key={row.projectId} row={row} />
-                  ))}
-                </TableBody>
-              </Table>
-            </TableCard>
-          );
-        }}
-      </QueryState>
-    </section>
-  );
-}
-
-function ProjectSpendingRow({ row }: { row: OrganizationApiSpendingRow }) {
-  return (
-    <TableRow>
-      <TableCell>
-        {row.archived ? (
-          // Archived projects cannot be opened until restored from Projects.
-          <span className="flex items-center gap-2">
-            <span className="font-medium">{row.name}</span>
-            <Badge variant="secondary" size="sm">
-              Archived
-            </Badge>
-          </span>
-        ) : (
-          <Link
-            to="/p/$projectId/settings/api-spending"
-            params={{ projectId: row.projectId }}
-            className="font-medium hover:underline"
-          >
-            {row.name}
-          </Link>
-        )}
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {formatUsd(row.monthRecordedUsd)}
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {formatLimit(row.monthlyLimitUsd, row.configured)}
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {formatUsd(row.totalRecordedUsd)}
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {formatLimit(row.totalLimitUsd, row.configured)}
-      </TableCell>
-      <TableCell className="text-right tabular-nums">
-        {formatUsd(row.inFlightUsd)}
-        {roundUsd(row.estimatedUsd) > 0 ? (
-          <span className="block text-xs text-muted-foreground">
-            + {formatUsd(row.estimatedUsd)} estimated
-          </span>
-        ) : null}
-      </TableCell>
-      <TableCell>
-        <BudgetStatusBadge status={row.status} />
-      </TableCell>
-    </TableRow>
+    <Section
+      title="Spending by project"
+      description="This month is the current UTC calendar month. In progress counts calls still running."
+      actions={
+        <label htmlFor={switchId} className="o-tag">
+          <Switch
+            id={switchId}
+            checked={showArchived}
+            onCheckedChange={setShowArchived}
+          />
+          Show archived
+        </label>
+      }
+      flush
+    >
+      {spendingQuery.isPending ? (
+        <GhostRows rows={3} label="Loading API spending" />
+      ) : !visible ? (
+        <LoadError
+          error={spendingQuery.error}
+          fallback="We couldn't load API spending."
+          onRetry={() => void spendingQuery.refetch()}
+          retrying={spendingQuery.isFetching}
+        />
+      ) : visible.length === 0 ? (
+        <SectionMessage
+          compact
+          icon={FolderDashedIcon}
+          title="No active projects"
+        >
+          Turn on Show archived to see archived projects&rsquo; spending.
+        </SectionMessage>
+      ) : (
+        <DataGrid
+          label="Spending by project"
+          columns={SPENDING_COLUMNS}
+          rows={visible}
+          getRowId={(row) => row.projectId}
+        />
+      )}
+    </Section>
   );
 }
 
@@ -233,6 +227,7 @@ function toExportRow(row: ExportRow): CsvValue[] {
 const utcToday = () => new Date().toISOString().slice(0, 10);
 
 function UsageExport() {
+  const canManage = useCanManageBilling();
   const [from, setFrom] = useState(() => `${utcToday().slice(0, 8)}01`);
   const [to, setTo] = useState(utcToday);
   const fromId = useId();
@@ -253,41 +248,59 @@ function UsageExport() {
   });
 
   return (
-    <div className="flex flex-wrap items-end gap-3">
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={fromId}>From</Label>
-        <Input
-          id={fromId}
-          type="date"
-          value={from}
-          max={to || undefined}
-          onChange={(event) => setFrom(event.target.value)}
-        />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={toId}>To</Label>
-        <Input
-          id={toId}
-          type="date"
-          value={to}
-          min={from || undefined}
-          onChange={(event) => setTo(event.target.value)}
-        />
-      </div>
-      <Button
-        variant="outline"
-        disabled={!rangeValid}
-        pending={exportMutation.isPending}
-        onClick={() => exportMutation.mutate({ from, to })}
-      >
-        <Download data-icon="inline-start" />
-        Export CSV
-      </Button>
-      {!rangeValid ? (
-        <p className="basis-full text-sm text-destructive">
-          Pick a start date on or before the end date.
-        </p>
+    <Section
+      title="Export usage"
+      description="Every paid call in the date range (UTC days), for reviewing project costs against client agreements."
+      footer={
+        canManage ? (
+          <Btn
+            icon={<DownloadSimpleIcon aria-hidden />}
+            disabled={!rangeValid}
+            pending={exportMutation.isPending}
+            onClick={() => exportMutation.mutate({ from, to })}
+          >
+            Export CSV
+          </Btn>
+        ) : (
+          <p className="o-ws-muted">
+            Only an organization owner can export usage.
+          </p>
+        )
+      }
+    >
+      {canManage ? (
+        <>
+          <Row field label="From" htmlFor={fromId}>
+            <input
+              id={fromId}
+              type="date"
+              className="o-input"
+              value={from}
+              max={to || undefined}
+              onChange={(event) => setFrom(event.target.value)}
+            />
+          </Row>
+          <Row
+            field
+            label="To"
+            htmlFor={toId}
+            error={
+              rangeValid
+                ? undefined
+                : "Pick a start date on or before the end date."
+            }
+          >
+            <input
+              id={toId}
+              type="date"
+              className="o-input"
+              value={to}
+              min={from || undefined}
+              onChange={(event) => setTo(event.target.value)}
+            />
+          </Row>
+        </>
       ) : null}
-    </div>
+    </Section>
   );
 }
