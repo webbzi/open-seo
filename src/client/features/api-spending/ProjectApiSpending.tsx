@@ -1,22 +1,21 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
-import { EmptyState } from "@/client/components/EmptyState";
-import { SectionHeader } from "@/client/components/PageHeader";
-import { QueryState } from "@/client/components/QueryState";
+import { useState } from "react";
 import {
-  SkeletonCard,
-  SkeletonStatGrid,
-} from "@/client/components/SkeletonPresets";
-import { TablePagination } from "@/client/components/table/TablePagination";
+  CaretLeftIcon,
+  CaretRightIcon,
+  ReceiptIcon,
+} from "@phosphor-icons/react";
 import {
-  Table,
-  TableBody,
-  TableCard,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/client/components/ui/table";
+  DataGrid,
+  type GridColumn,
+  SectionMessage,
+} from "@/client/components/optic";
+import {
+  GhostRows,
+  LoadError,
+  Row,
+  Section,
+} from "@/client/features/settings/optic/layout";
 import {
   BudgetStatusBadge,
   USAGE_STATUS_LABELS,
@@ -33,30 +32,52 @@ import {
 } from "./apiSpendingQueries";
 import { BudgetLimitsForm } from "./BudgetLimitsForm";
 
+const ALLOWANCE_TITLE = "DataForSEO allowance";
+
 /** The project settings "API spending" tab (self-hosted only). */
 export function ProjectApiSpending({ projectId }: { projectId: string }) {
   const summaryQuery = useQuery(projectApiSpendingQueryOptions(projectId));
+  const summary = summaryQuery.data;
 
+  if (summaryQuery.isPending) {
+    return (
+      <Section title={ALLOWANCE_TITLE}>
+        <GhostRows rows={5} label="Loading API spending" />
+      </Section>
+    );
+  }
+  if (!summary) {
+    return (
+      <Section title={ALLOWANCE_TITLE}>
+        <LoadError
+          error={summaryQuery.error}
+          fallback="We couldn't load this project's API spending."
+          onRetry={() => void summaryQuery.refetch()}
+          retrying={summaryQuery.isFetching}
+        />
+      </Section>
+    );
+  }
   return (
-    <QueryState
-      query={summaryQuery}
-      errorFallback="We couldn't load this project's API spending."
-      loading={<SkeletonStatGrid count={5} className="lg:grid-cols-5" />}
-    >
-      {(summary) => (
-        <div className="space-y-10">
-          <AllowanceSection summary={summary} />
-          {/* key resets the form's baseline when switching projects */}
-          <BudgetLimitsForm
-            key={projectId}
-            projectId={projectId}
-            summary={summary}
-          />
-          <FeatureBreakdown rows={summary.featureBreakdown} />
-          <RecentUsage projectId={projectId} />
-        </div>
-      )}
-    </QueryState>
+    <>
+      {summaryQuery.isError ? (
+        <LoadError
+          error={summaryQuery.error}
+          fallback="We couldn't refresh this project's API spending."
+          onRetry={() => void summaryQuery.refetch()}
+          retrying={summaryQuery.isFetching}
+        />
+      ) : null}
+      <AllowanceSection summary={summary} />
+      {/* key resets the form's baseline when switching projects */}
+      <BudgetLimitsForm
+        key={projectId}
+        projectId={projectId}
+        summary={summary}
+      />
+      <FeatureBreakdown rows={summary.featureBreakdown} />
+      <RecentUsage projectId={projectId} />
+    </>
   );
 }
 
@@ -80,109 +101,102 @@ function availableLabel(summary: Summary) {
 }
 
 function AllowanceSection({ summary }: { summary: Summary }) {
+  const amounts = [
+    {
+      label: "This month",
+      value: formatUsd(summary.monthRecordedUsd),
+      hint: `of ${formatLimit(summary.monthlyLimitUsd, summary.configured)} monthly limit`,
+    },
+    {
+      label: "Total",
+      value: formatUsd(summary.totalRecordedUsd),
+      hint: `of ${formatLimit(summary.totalLimitUsd, summary.configured)} total limit`,
+    },
+    {
+      label: "In progress",
+      value: formatUsd(summary.inFlightUsd),
+      hint: "Reserved for calls still running",
+    },
+    {
+      label: "Estimated",
+      value: formatUsd(summary.estimatedUsd),
+      hint: "Calls whose cost was never confirmed, counted at their estimate",
+    },
+    {
+      label: "Available for new work",
+      value: availableLabel(summary),
+      hint: "Room left under the tighter limit",
+    },
+  ];
   return (
-    <section className="space-y-3">
-      <SectionHeader
-        title="DataForSEO allowance"
-        hint={statusNote(summary)}
-        action={<BudgetStatusBadge status={summary.status} />}
-      />
-      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Stat
-          label="This month"
-          value={formatUsd(summary.monthRecordedUsd)}
-          hint={`of ${formatLimit(summary.monthlyLimitUsd, summary.configured)} monthly limit`}
-        />
-        <Stat
-          label="Total"
-          value={formatUsd(summary.totalRecordedUsd)}
-          hint={`of ${formatLimit(summary.totalLimitUsd, summary.configured)} total limit`}
-        />
-        <Stat
-          label="In progress"
-          value={formatUsd(summary.inFlightUsd)}
-          hint="Reserved for calls still running"
-        />
-        <Stat
-          label="Estimated"
-          value={formatUsd(summary.estimatedUsd)}
-          hint="Calls whose cost was never confirmed, counted at their estimate"
-        />
-        <Stat
-          label="Available for new work"
-          value={availableLabel(summary)}
-          hint="Room left under the tighter limit"
-        />
-      </dl>
-      <p className="text-xs text-muted-foreground">
-        {summary.trackingStartedAt
-          ? `Tracking since ${formatUtcDay(summary.trackingStartedAt)}.`
-          : "No paid usage recorded yet."}{" "}
-        This month started {formatUtcDay(summary.monthStart)} 00:00 UTC. Month
-        resets {formatUtcDay(summary.nextMonthStart)} 00:00 UTC.
-      </p>
-    </section>
+    <Section
+      title={ALLOWANCE_TITLE}
+      description={statusNote(summary)}
+      actions={<BudgetStatusBadge status={summary.status} />}
+      footer={
+        <p className="o-ws-muted">
+          {summary.trackingStartedAt
+            ? `Tracking since ${formatUtcDay(summary.trackingStartedAt)}.`
+            : "No paid usage recorded yet."}{" "}
+          This month started {formatUtcDay(summary.monthStart)} 00:00 UTC. Month
+          resets {formatUtcDay(summary.nextMonthStart)} 00:00 UTC.
+        </p>
+      }
+    >
+      {amounts.map((amount) => (
+        <Row key={amount.label} label={amount.label} description={amount.hint}>
+          <span className="o-ws-strong">{amount.value}</span>
+        </Row>
+      ))}
+    </Section>
   );
 }
 
-function Stat({
-  label,
-  value,
-  hint,
-}: {
-  label: string;
-  value: ReactNode;
-  hint: string;
-}) {
-  return (
-    <div className="space-y-1 rounded-lg border border-border bg-card p-4">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="text-xl font-semibold tabular-nums">{value}</dd>
-      <dd className="text-xs text-muted-foreground">{hint}</dd>
-    </div>
-  );
-}
+type FeatureRow = Summary["featureBreakdown"][number];
 
-function FeatureBreakdown({ rows }: { rows: Summary["featureBreakdown"] }) {
+const FEATURE_COLUMNS: GridColumn<FeatureRow>[] = [
+  {
+    id: "feature",
+    header: "Feature",
+    width: "minmax(160px, 1fr)",
+    cell: (row) => featureLabel(row.feature),
+  },
+  {
+    id: "recorded",
+    header: "Recorded",
+    width: "120px",
+    align: "end",
+    cell: (row) => formatUsd(row.recordedUsd),
+  },
+  {
+    id: "estimated",
+    header: "Estimated",
+    width: "120px",
+    align: "end",
+    cell: (row) => formatUsd(row.estimatedUsd),
+  },
+];
+
+function FeatureBreakdown({ rows }: { rows: FeatureRow[] }) {
   return (
-    <section className="space-y-3">
-      <SectionHeader
-        title="By feature"
-        hint="All usage since tracking started"
-      />
+    <Section
+      title="By feature"
+      description="All usage since tracking started"
+      flush
+    >
       {rows.length === 0 ? (
-        <EmptyState
-          size="sm"
-          title="No paid usage yet"
-          description="Costs appear here once this project makes a paid DataForSEO call."
-        />
+        <SectionMessage compact icon={ReceiptIcon} title="No paid usage yet">
+          Costs appear here once this project makes a paid DataForSEO call.
+        </SectionMessage>
       ) : (
-        <TableCard>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Feature</TableHead>
-                <TableHead className="text-right">Recorded</TableHead>
-                <TableHead className="text-right">Estimated</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((row) => (
-                <TableRow key={row.feature ?? "unattributed"}>
-                  <TableCell>{featureLabel(row.feature)}</TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatUsd(row.recordedUsd)}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatUsd(row.estimatedUsd)}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableCard>
+        <DataGrid
+          label="Spending by feature"
+          columns={FEATURE_COLUMNS}
+          rows={rows}
+          getRowId={(row) => row.feature ?? "unattributed"}
+        />
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -192,72 +206,122 @@ function usageCost(row: ApiUsageRow) {
   return `~${formatUsd(row.estimatedCostUsd)} estimate`;
 }
 
+const USAGE_COLUMNS: GridColumn<ApiUsageRow>[] = [
+  {
+    id: "time",
+    header: "Time",
+    width: "minmax(150px, 0.8fr)",
+    cell: (row) => (
+      <span className="o-ws-muted">
+        {new Date(row.startedAt).toLocaleString()}
+      </span>
+    ),
+  },
+  {
+    id: "operation",
+    header: "Operation",
+    width: "minmax(160px, 1fr)",
+    cell: (row) => <span className="o-ws-mono">{row.operation}</span>,
+  },
+  {
+    id: "feature",
+    header: "Feature",
+    width: "minmax(120px, 0.8fr)",
+    hideBelow: 640,
+    cell: (row) => featureLabel(row.feature),
+  },
+  {
+    id: "cost",
+    header: "Cost",
+    width: "150px",
+    align: "end",
+    cell: (row) => usageCost(row),
+  },
+  {
+    id: "status",
+    header: "Status",
+    width: "110px",
+    cell: (row) => USAGE_STATUS_LABELS[row.status],
+  },
+];
+
 function RecentUsage({ projectId }: { projectId: string }) {
   const [page, setPage] = useState(1);
   const usageQuery = useQuery(projectApiUsageQueryOptions(projectId, page));
+  const usage = usageQuery.data;
 
   return (
-    <section className="space-y-3">
-      <SectionHeader title="Recent usage" hint="Newest first" />
-      <QueryState
-        query={usageQuery}
-        errorFallback="We couldn't load recent usage."
-        loading={<SkeletonCard />}
+    <Section title="Recent usage" description="Newest first" flush>
+      {usageQuery.isPending ? (
+        <GhostRows rows={3} label="Loading recent usage" />
+      ) : !usage ? (
+        <LoadError
+          error={usageQuery.error}
+          fallback="We couldn't load recent usage."
+          onRetry={() => void usageQuery.refetch()}
+          retrying={usageQuery.isFetching}
+        />
+      ) : usage.rows.length === 0 && page === 1 ? (
+        <SectionMessage compact icon={ReceiptIcon} title="No paid calls yet">
+          Each paid DataForSEO call this project makes is listed here.
+        </SectionMessage>
+      ) : (
+        <>
+          <DataGrid
+            label="Recent usage"
+            columns={USAGE_COLUMNS}
+            rows={usage.rows}
+            getRowId={(row) => row.id}
+          />
+          <PageSteps
+            page={page}
+            hasNextPage={usage.hasNextPage}
+            loading={usageQuery.isPlaceholderData}
+            onPage={setPage}
+          />
+        </>
+      )}
+    </Section>
+  );
+}
+
+/**
+ * Previous and next, without a page count: the usage list only knows whether
+ * another page follows (the optic Pager needs the total).
+ */
+function PageSteps({
+  page,
+  hasNextPage,
+  loading,
+  onPage,
+}: {
+  page: number;
+  hasNextPage: boolean;
+  loading: boolean;
+  onPage: (page: number) => void;
+}) {
+  if (page === 1 && !hasNextPage) return null;
+  return (
+    <div className="o-pager">
+      <button
+        type="button"
+        className="o-btn o-btn-quiet o-sm o-icon-btn"
+        aria-label="Previous page"
+        disabled={page <= 1 || loading}
+        onClick={() => onPage(page - 1)}
       >
-        {(usage) =>
-          usage.rows.length === 0 && page === 1 ? (
-            <EmptyState
-              size="sm"
-              title="No paid calls yet"
-              description="Each paid DataForSEO call this project makes is listed here."
-            />
-          ) : (
-            <TableCard>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Time</TableHead>
-                    <TableHead>Operation</TableHead>
-                    <TableHead>Feature</TableHead>
-                    <TableHead className="text-right">Cost</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {usage.rows.map((row) => (
-                    <TableRow key={row.id}>
-                      <TableCell className="whitespace-nowrap text-muted-foreground">
-                        {new Date(row.startedAt).toLocaleString()}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {row.operation}
-                      </TableCell>
-                      <TableCell>{featureLabel(row.feature)}</TableCell>
-                      <TableCell className="text-right whitespace-nowrap tabular-nums">
-                        {usageCost(row)}
-                      </TableCell>
-                      <TableCell>{USAGE_STATUS_LABELS[row.status]}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              <TablePagination
-                page={page}
-                pageSize={usage.pageSize}
-                // Exact once the last page is reached; unknown before.
-                totalCount={
-                  usage.hasNextPage
-                    ? null
-                    : (page - 1) * usage.pageSize + usage.rows.length
-                }
-                hasNextPage={usage.hasNextPage}
-                isLoading={usageQuery.isPlaceholderData}
-                onPageChange={setPage}
-              />
-            </TableCard>
-          )
-        }
-      </QueryState>
-    </section>
+        <CaretLeftIcon aria-hidden />
+      </button>
+      <span className="o-pg">Page {page}</span>
+      <button
+        type="button"
+        className="o-btn o-btn-quiet o-sm o-icon-btn"
+        aria-label="Next page"
+        disabled={!hasNextPage || loading}
+        onClick={() => onPage(page + 1)}
+      >
+        <CaretRightIcon aria-hidden />
+      </button>
+    </div>
   );
 }

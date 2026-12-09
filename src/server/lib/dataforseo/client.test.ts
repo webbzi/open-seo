@@ -103,8 +103,7 @@ vi.mock("@/server/lib/dataforseo/labs", () => ({
 }));
 vi.mock("@/server/lib/dataforseo/serp", () => ({
   fetchLiveSerp: vi.fn(),
-  postSerpReadTasks: vi.fn(),
-  SERP_READS_PER_QUERY: 3,
+  postSerpTask: vi.fn(),
   postRankCheckTasks: vi.fn(),
   fetchLocalSerp: vi.fn(),
   postLocalSerpTasks: vi.fn(),
@@ -159,7 +158,7 @@ import {
 } from "@/server/lib/dataforseo/envelope";
 import { AppError } from "@/server/lib/errors";
 import { fetchBacklinksSummary } from "@/server/lib/dataforseo/backlinks";
-import { postSerpReadTasks } from "@/server/lib/dataforseo/serp";
+import { postSerpTask } from "@/server/lib/dataforseo/serp";
 import { postAiTrackingTasks } from "@/server/lib/dataforseo/ai-tracking";
 
 const billingCustomer = {
@@ -599,7 +598,7 @@ describe("AI visibility queued posts", () => {
   });
 });
 
-describe("readsTaskPostBatch", () => {
+describe("taskPostBatch", () => {
   const input = {
     keyword: "running shoes",
     locationCode: 2840,
@@ -608,12 +607,12 @@ describe("readsTaskPostBatch", () => {
     depth: 10,
   };
   const callEstimate = creditsForProviderUsd(
-    dataforseoPricing.serp.readsTaskPost(input),
+    dataforseoPricing.serp.taskPost(input),
   );
   // 2 * ceil(1.28) = 4 credits for two calls, not ceil(2.56) = 3 for their
   // summed cost: each call is credited as it would be unbatched.
   const billed = {
-    data: ["task-1", "task-2", "task-3"],
+    data: "task-1",
     billing: {
       costUsd: 0.001,
       path: ["v3", "serp", "google", "organic", "task_post"],
@@ -623,7 +622,7 @@ describe("readsTaskPostBatch", () => {
   it("bills the batch with one hold on the summed estimate and one confirm on the billed calls", async () => {
     setupHostedMode();
     mockMonthlyBalance(5000);
-    vi.mocked(postSerpReadTasks)
+    vi.mocked(postSerpTask)
       .mockResolvedValueOnce(billed)
       .mockRejectedValueOnce(
         new AppError("UPSTREAM_UNAVAILABLE", "DataForSEO timed out"),
@@ -631,7 +630,7 @@ describe("readsTaskPostBatch", () => {
       .mockResolvedValueOnce(billed);
 
     const client = createDataforseoClient(billingCustomer);
-    const settled = await client.serp.readsTaskPostBatch([input, input, input]);
+    const settled = await client.serp.taskPostBatch([input, input, input]);
 
     expect(settled.map((outcome) => outcome.status)).toEqual([
       "fulfilled",
@@ -662,10 +661,10 @@ describe("readsTaskPostBatch", () => {
         balance: { remaining: balance },
       };
     });
-    vi.mocked(postSerpReadTasks).mockResolvedValue(billed);
+    vi.mocked(postSerpTask).mockResolvedValue(billed);
 
     const client = createDataforseoClient(billingCustomer);
-    const settled = await client.serp.readsTaskPostBatch([input, input, input]);
+    const settled = await client.serp.taskPostBatch([input, input, input]);
 
     expect(settled.every((outcome) => outcome.status === "fulfilled")).toBe(
       true,
@@ -696,7 +695,7 @@ describe("readsTaskPostBatch", () => {
 
   it("self-hosted: admits the batch once, one raw estimate per call, and settles it once", async () => {
     setupSelfHostedMode();
-    vi.mocked(postSerpReadTasks)
+    vi.mocked(postSerpTask)
       .mockResolvedValueOnce(billed)
       .mockRejectedValueOnce(
         new DataforseoChargedTaskError(
@@ -710,17 +709,17 @@ describe("readsTaskPostBatch", () => {
       ...billingCustomer,
       runId: "run_123",
     });
-    const settled = await client.serp.readsTaskPostBatch([input, input, input]);
+    const settled = await client.serp.taskPostBatch([input, input, input]);
 
     expect(settled.map((outcome) => outcome.status)).toEqual([
       "fulfilled",
       "rejected",
       "rejected",
     ]);
-    const estimate = dataforseoPricing.serp.readsTaskPost(input);
+    const estimate = dataforseoPricing.serp.taskPost(input);
     expect(admitMock).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        operation: "serp.readsTaskPostBatch",
+        operation: "serp.taskPostBatch",
         feature: "keyword_research",
         runId: "run_123",
         estimatesUsd: [estimate, estimate, estimate],
@@ -743,14 +742,14 @@ describe("readsTaskPostBatch", () => {
     admitMock.mockRejectedValue(new AppError("PROJECT_BUDGET_EXCEEDED"));
 
     const client = createDataforseoClient(billingCustomer);
-    const settled = await client.serp.readsTaskPostBatch([input, input]);
+    const settled = await client.serp.taskPostBatch([input, input]);
 
     const refused = {
       status: "rejected",
       reason: { code: "PROJECT_BUDGET_EXCEEDED" },
     };
     expect(settled).toMatchObject([refused, refused]);
-    expect(postSerpReadTasks).not.toHaveBeenCalled();
+    expect(postSerpTask).not.toHaveBeenCalled();
     expect(settleMock).not.toHaveBeenCalled();
   });
 
@@ -759,10 +758,10 @@ describe("readsTaskPostBatch", () => {
     admitMock.mockRejectedValue(new Error("database unavailable"));
 
     const client = createDataforseoClient(billingCustomer);
-    await expect(client.serp.readsTaskPostBatch([input])).rejects.toThrow(
+    await expect(client.serp.taskPostBatch([input])).rejects.toThrow(
       "database unavailable",
     );
 
-    expect(postSerpReadTasks).not.toHaveBeenCalled();
+    expect(postSerpTask).not.toHaveBeenCalled();
   });
 });

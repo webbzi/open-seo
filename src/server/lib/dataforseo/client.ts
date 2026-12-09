@@ -52,11 +52,12 @@ import {
   fetchLiveSerp,
   fetchLocalSerp,
   postLocalSerpTasks,
-  postSerpReadTasks,
-  type SerpReadsQuery,
+  postSerpTask,
+  type SerpTaskQuery,
   postRankCheckTasks,
 } from "@/server/lib/dataforseo/serp";
 import { fetchLighthouseResult } from "@/server/lib/dataforseo/lighthouse";
+import { resolveGotoUrls } from "@/server/lib/dataforseo/appendix";
 import {
   fetchLlmAggregatedMetrics,
   fetchLlmCrossAggregatedMetrics,
@@ -272,16 +273,16 @@ export function createDataforseoClient(customer: ProjectBillingCustomer) {
         dataforseoPricing.serp.live,
         "keyword_research",
       ),
-      // Posts each query's reads; one credit hold covers the batch, and each
+      // Posts each query's search; one credit hold covers the batch, and each
       // query is placed and refused as its own hold would be (see
       // meterDataforseoCalls). DataForSEO bills task_post, collection is free.
       // Resolves per query, in order.
-      readsTaskPostBatch: (inputs: SerpReadsQuery[]) =>
+      taskPostBatch: (inputs: SerpTaskQuery[]) =>
         meterDataforseoCalls(
           customer,
-          "serp.readsTaskPostBatch",
-          inputs.map((input) => () => postSerpReadTasks(input)),
-          inputs.map((input) => dataforseoPricing.serp.readsTaskPost(input)),
+          "serp.taskPostBatch",
+          inputs.map((input) => () => postSerpTask(input)),
+          inputs.map((input) => dataforseoPricing.serp.taskPost(input)),
           "keyword_research",
         ),
       // Posts up to 100 queued rank check tasks; one metered charge covers the
@@ -292,6 +293,15 @@ export function createDataforseoClient(customer: ProjectBillingCustomer) {
         "serp.rankCheckTaskPost",
         postRankCheckTasks,
         dataforseoPricing.serp.rankCheckTaskPost,
+        "rank_tracking",
+      ),
+      // Replaces a rank check's google.com/goto result URLs with the pages
+      // they lead to; billed per request of up to 100 URLs.
+      gotoUrls: meter(
+        customer,
+        "serp.gotoUrls",
+        resolveGotoUrls,
+        dataforseoPricing.serp.gotoUrls,
         "rank_tracking",
       ),
       local: meter(
@@ -507,8 +517,8 @@ async function meterDataforseoCalls<T>(
         }
       }),
     ),
-    // Both holds of a split batch at once, so two finalizes that each retry
-    // after a timeout still fit the time a Worker gets after its response.
+    // Both holds of a split batch at once, so their finalizes share the time
+    // a Worker gets after its response.
     async () => {
       await Promise.all(
         holds.map((hold) =>

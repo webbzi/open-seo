@@ -46,7 +46,11 @@ vi.mock("@/db/runBatch", () => ({
     for (const statement of build(testDb.db)) await statement;
   },
 }));
-vi.mock("@/server/lib/runtime-env", () => ({ isHostedServerAuthMode }));
+vi.mock("@/server/lib/runtime-env", () => ({
+  isHostedServerAuthMode,
+  // Password mode: a member opens only the projects picked for them.
+  usesBetterAuthServer: async () => true,
+}));
 vi.mock("@/serverFunctions/middleware", () => ({
   requireAuthenticatedContext: [],
   requireProjectContext: [],
@@ -165,6 +169,19 @@ describe("project DataForSEO budget server functions", () => {
         data: { from: "2026-01-01", to: "2026-12-31" },
       }),
     ).resolves.toEqual([]);
+  });
+
+  it("shows a member only the projects picked for them", async () => {
+    caller.role = "member";
+    await testDb.client.executeMultiple(`
+      INSERT OR IGNORE INTO user (id, name, email) VALUES ('user', 'Member', 'member@example.com');
+      INSERT INTO projects (id, organization_id, name) VALUES ('unpicked', 'organization', 'Client B');
+      INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ('membership', 'organization', 'user', 'member', 0);
+      INSERT INTO member_projects (member_id, project_id) VALUES ('membership', 'project');
+    `);
+
+    const overview = await getOrganizationDataforseoSpending();
+    expect(overview.map((row) => row.projectId)).toEqual(["project"]);
   });
 
   it.each([
